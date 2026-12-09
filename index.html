@@ -119,12 +119,34 @@
       </button>
     </div>
 
-    <!-- Ringkasan & pembayaran -->
+    <!-- Jenis tagihan & ringkasan -->
     <div class="card">
-      <h2 class="title">Ringkasan</h2>
-      <dl id="sum" class="text-sm space-y-2 mb-4"></dl>
-      <label class="lbl" for="paid">Sudah dibayar / DP (Rp) — kosongkan kalau belum</label>
-      <input id="paid" class="inp font-mono" inputmode="numeric" placeholder="0">
+      <h2 class="title">Jenis tagihan</h2>
+      <div id="jenis" class="grid grid-cols-3 rounded-lg border border-slate-300 overflow-hidden mb-1" role="radiogroup">
+        <button type="button" data-j="lunas"     class="h-11 text-sm font-semibold">Lunas</button>
+        <button type="button" data-j="dp"        class="h-11 text-sm font-semibold border-x border-slate-300">DP</button>
+        <button type="button" data-j="pelunasan" class="h-11 text-sm font-semibold">Pelunasan</button>
+      </div>
+      <p id="jenisInfo" class="text-xs text-slate-500 mb-4"></p>
+
+      <!-- panel DP -->
+      <div id="pDp" class="hidden mb-4">
+        <label class="lbl" for="dpVal">Nominal DP (Rp)</label>
+        <div class="relative">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">Rp</span>
+          <input id="dpVal" class="inp font-mono pl-10" inputmode="numeric" placeholder="0">
+        </div>
+        <p id="dpInfo" class="mt-2 rounded-lg bg-[#fff6ee] border border-[#f3c49b] px-3 py-2 text-xs text-slate-700"></p>
+        <button id="bToPel" type="button" class="btn w-full mt-3 text-brand border-brand/40 hover:bg-brand-light">Buat invoice pelunasan dari DP ini →</button>
+      </div>
+
+      <!-- panel Pelunasan -->
+      <div id="pPel" class="hidden mb-4">
+        <label class="lbl" for="paid">DP yang sudah dibayar (Rp)</label>
+        <input id="paid" class="inp font-mono" inputmode="numeric" placeholder="0">
+      </div>
+
+      <dl id="sum" class="text-sm space-y-2 pt-3 border-t border-slate-200"></dl>
     </div>
 
     <!-- Pengaturan -->
@@ -265,7 +287,9 @@ function fresh(keep) {
     no: newNo(), tgl: iso(t), due: iso(d),
     c: { nama: "", alamat: "", telp: "", email: "", up: "" },
     items: [newItem()],
-    paid: 0,
+    jenis: "lunas",          // "lunas" | "dp" | "pelunasan"
+    dpVal: 0,                // nominal DP (Rp) — persentase dihitung otomatis
+    paid: 0,                 // DP yang sudah dibayar (untuk invoice pelunasan)
     b: keep?.b || { nama: "Bank Mandiri", rek: "1400-0202-5418-2", an: "LSP Lingkungan Hidup Nasional", npwp: "94.734.809.0-609.000" },
     s: keep?.s || { nama: "Erlangga El Hajj Sanjoyo Putro ST", jab: "General Manager" },
     logo: keep?.logo || null, ttd: keep?.ttd || null,
@@ -274,6 +298,11 @@ function fresh(keep) {
 }
 
 let S = store.get(KEY) || fresh();
+// draft lama: lengkapi field baru
+S.jenis  ??= S.paid > 0 ? "pelunasan" : "lunas";
+S.dpVal  ??= 0;
+if (S.dpMode === "pct") S.dpVal = 0;   // draft versi lama (DP persen) direset
+delete S.dpMode;
 const save = () => store.set(KEY, S);
 
 /* =========================================================
@@ -290,7 +319,14 @@ function calc() {
     return { ...it, q, u, hd, p: h ? u / h * 100 : 0, jml: base + tx };
   });
   const total = sub - dis + tax;
-  return { rows, sub, dis, tax, total, sisa: Math.max(0, total - (S.paid || 0)) };
+  let dp = 0, tagih = total;
+  if (S.jenis === "dp") {
+    dp = Math.min(Math.max(S.dpVal || 0, 0), total);
+    tagih = dp;
+  } else if (S.jenis === "pelunasan") {
+    tagih = Math.max(0, total - (S.paid || 0));
+  }
+  return { rows, sub, dis, tax, total, dp, dpPct: total ? dp / total * 100 : 0, sisaDp: total - dp, sisa: tagih };
 }
 
 /* =========================================================
@@ -332,6 +368,7 @@ function renderSheet() {
     </div>
     <div class="text-right">
       <div class="text-[30px] font-extrabold text-navy-dark leading-none mb-2.5">Invoice</div>
+      ${S.jenis !== "lunas" ? `<div class="inline-block mb-2 rounded-md px-2.5 py-1 text-[10px] font-bold tracking-wide ${S.jenis === "dp" ? "bg-[#fff1e3] text-jingga" : "bg-brand-light text-brand"}">${S.jenis === "dp" ? "UANG MUKA (DP)" : "PELUNASAN"}</div>` : ""}
       <div class="grid grid-cols-[auto_auto] justify-end text-[11px]">
         <span class="pr-3 py-[3px] font-semibold text-[#3b4652] text-right border-r border-[#cfd6dd]">Nomor</span><span class="pl-3 py-[3px] text-right font-mono font-semibold text-[10.5px]">${esc(S.no)}</span>
         <span class="pr-3 py-[3px] font-semibold text-[#3b4652] text-right border-r border-[#cfd6dd]">Tanggal</span><span class="pl-3 py-[3px] text-right">${dmy(S.tgl)}</span>
@@ -385,6 +422,7 @@ function renderSheet() {
         <div class="font-semibold">NPWP: ${esc(b.npwp)}</div>
       </div>
       <p class="mt-3 text-[11px] text-[#5d6873] leading-relaxed">Mohon mengirimkan bukti pembayaran untuk proses verifikasi administrasi.<br>Terimakasih atas kerja samanya</p>
+      ${S.jenis === "dp" && k.sisaDp > 0 ? `<p class="mt-2 text-[11px] text-[#3b4652] leading-relaxed">Invoice ini untuk pembayaran uang muka (DP). Sisa pembayaran sebesar <b>Rp ${rp(k.sisaDp)}</b> akan ditagihkan pada invoice pelunasan.</p>` : ""}
       <h4 class="inline-block min-w-[80px] text-[11.5px] font-semibold pb-1 mb-2.5 mt-4 border-b-[1.5px] border-navy-dark">Terbilang</h4>
       <div class="rounded-lg border border-[#dfe4e9] bg-[#f6f8fa] px-3 py-2 italic text-[11px]">${terbilang(k.sisa)}</div>
     </div>
@@ -395,9 +433,10 @@ function renderSheet() {
         ${k.dis > 0 ? totRow("Diskon", "−Rp " + rp(k.dis), "text-brand") : ""}
         ${k.tax > 0 ? totRow("Pajak", "Rp " + rp(k.tax)) : ""}
         ${totRow("Total", "Rp " + rp(k.total))}
-        ${S.paid > 0 ? totRow("Sudah Dibayar", "−Rp " + rp(S.paid)) : ""}
+        ${S.jenis === "pelunasan" && S.paid > 0 ? totRow("Sudah Dibayar (DP)", "−Rp " + rp(S.paid)) : ""}
+        ${S.jenis === "dp" ? totRow("Sisa setelah DP", "Rp " + rp(k.sisaDp), "text-[#6b7580]") : ""}
         <div class="flex items-center gap-2.5 bg-[#f3f6f9] p-3">
-          <span class="w-[76px] shrink-0 text-[11px] font-semibold leading-snug">Sisa Tagihan (Pelunasan)</span>
+          <span class="w-[76px] shrink-0 text-[11px] font-semibold leading-snug">${S.jenis === "dp" ? `Tagihan DP (${pct(k.dpPct)})` : "Sisa Tagihan (Pelunasan)"}</span>
           <span class="flex-1 font-mono font-semibold text-jingga text-[13.5px] leading-snug">Rp<br>${rp(k.sisa)}</span>
           <button type="button" data-copy="${Math.round(k.sisa)}" aria-label="Salin nominal" class="shrink-0 grid place-items-center w-6 h-6 rounded-md border border-[#f3c49b] bg-[#fff6ee]">${icCopy("#e8791a")}</button>
         </div>
@@ -418,8 +457,11 @@ function renderSheet() {
     (k.dis > 0 ? line("Diskon", "−Rp " + rp(k.dis), "text-brand") : "") +
     (k.tax > 0 ? line("Pajak", "Rp " + rp(k.tax)) : "") +
     line("Total", "Rp " + rp(k.total)) +
-    `<div class="flex justify-between pt-2 mt-1 border-t border-slate-200"><dt class="font-semibold">Sisa tagihan</dt><dd class="font-mono font-bold text-jingga">Rp ${rp(k.sisa)}</dd></div>`;
-  $("pvTotal").textContent = `Sisa tagihan: Rp ${rp(k.sisa)}`;
+    (S.jenis === "pelunasan" && S.paid > 0 ? line("Sudah dibayar (DP)", "−Rp " + rp(S.paid)) : "") +
+    (S.jenis === "dp" ? line("Sisa setelah DP", "Rp " + rp(k.sisaDp)) : "") +
+    `<div class="flex justify-between pt-2 mt-1 border-t border-slate-200"><dt class="font-semibold">${tagihLabel(k)}</dt><dd class="font-mono font-bold text-jingga">Rp ${rp(k.sisa)}</dd></div>`;
+  $("pvTotal").textContent = `${tagihLabel(k)}: Rp ${rp(k.sisa)}`;
+  renderJenis();
   $("itemCount").textContent = S.items.length;
 
   fit(); save();
@@ -559,12 +601,49 @@ binds.forEach(([id, set]) => $(id).addEventListener("input", e => { set(e.target
 function fillForm() {
   binds.forEach(([id, , get]) => $(id).value = get() || "");
   $("paid").value = S.paid ? rp(S.paid) : "";
+  $("dpVal").value = dpText();
   $("showLogo").checked = S.showLogo; $("showTtd").checked = S.showTtd;
   $("imLogo").src = $("hdrLogo").src = S.logo || LOGO;
   $("imTtd").src = S.ttd || TTD;
 }
 
 $("paid").addEventListener("input", e => { S.paid = num(e.target.value); e.target.value = S.paid ? rp(S.paid) : ""; renderSheet(); });
+/* ---------- jenis tagihan: Lunas / DP / Pelunasan ---------- */
+const tagihLabel = k => S.jenis === "dp" ? `Tagihan DP (${pct(k.dpPct)})` : "Sisa tagihan";
+const INFO = {
+  lunas:     "Tagihan penuh sebesar total invoice.",
+  dp:        "Tagihan uang muka. Isi nominal DP, persentasenya dihitung otomatis.",
+  pelunasan: "Tagihan sisa setelah DP. Isi DP yang sudah dibayar klien.",
+};
+function renderJenis() {
+  document.querySelectorAll("#jenis [data-j]").forEach(b => {
+    const on = b.dataset.j === S.jenis;
+    b.setAttribute("aria-checked", on);
+    b.className = b.className.replace(/\b(bg-brand|text-white|bg-white|text-slate-600|hover:bg-slate-50)\b/g, "").trim()
+      + (on ? " bg-brand text-white" : " bg-white text-slate-600 hover:bg-slate-50");
+  });
+  const k = calc();
+  $("dpInfo").innerHTML = !S.dpVal
+    ? `Total invoice <b class="font-mono">Rp ${rp(k.total)}</b> — isi nominal DP di atas.`
+    : (S.dpVal > k.total
+      ? `<span class="text-red-600 font-semibold">DP melebihi total (Rp ${rp(k.total)}), dihitung maksimal 100%.</span>`
+      : `DP <b class="text-jingga">${pct(k.dpPct)}</b> dari total Rp ${rp(k.total)} · sisa pelunasan <b class="font-mono">Rp ${rp(k.sisaDp)}</b>`);
+  $("pDp").classList.toggle("hidden", S.jenis !== "dp");
+  $("pPel").classList.toggle("hidden", S.jenis !== "pelunasan");
+  $("jenisInfo").textContent = INFO[S.jenis];
+}
+const dpText = () => S.dpVal ? rp(S.dpVal) : "";
+
+$("jenis").addEventListener("click", e => { const b = e.target.closest("[data-j]"); if (!b) return; S.jenis = b.dataset.j; renderSheet(); });
+$("dpVal").addEventListener("input", e => { S.dpVal = num(e.target.value); e.target.value = dpText(); renderSheet(); });
+// DP -> pelunasan: nomor baru, tanggal hari ini, DP otomatis terisi
+$("bToPel").addEventListener("click", () => {
+  const dp = calc().dp, t = new Date(), d = new Date(); d.setDate(d.getDate() + 7);
+  Object.assign(S, { jenis: "pelunasan", paid: dp, no: newNo(), tgl: iso(t), due: iso(d) });
+  fillForm(); renderSheet();
+  toast(`Invoice pelunasan siap — DP Rp ${rp(dp)} sudah dipotong.`);
+});
+
 $("bNo").addEventListener("click", () => { S.no = newNo(); $("no").value = S.no; renderSheet(); });
 $("showLogo").addEventListener("change", e => { S.showLogo = e.target.checked; renderSheet(); });
 $("showTtd").addEventListener("change",  e => { S.showTtd  = e.target.checked; renderSheet(); });
@@ -628,7 +707,7 @@ $("bPdf").addEventListener("click", async () => {
     if (h > 297) { h = 297; w = cv.width * h / cv.height; x = (210 - w) / 2; }
     pdf.addImage(cv.toDataURL("image/jpeg", 0.95), "JPEG", x, 0, w, h);
 
-    const name = ("Invoice " + S.no.replace(/[\/\\]/g, "-") + (S.c.nama ? " " + S.c.nama : ""))
+    const name = ("Invoice " + (S.jenis === "dp" ? "DP " : S.jenis === "pelunasan" ? "Pelunasan " : "") + S.no.replace(/[\/\\]/g, "-") + (S.c.nama ? " " + S.c.nama : ""))
                    .replace(/[^\p{L}\p{N} ._-]/gu, "").trim() + ".pdf";
 
     // Di claude.ai pakai fitur download artifact; di browser biasa langsung pdf.save()
